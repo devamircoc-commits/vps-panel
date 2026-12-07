@@ -602,7 +602,8 @@ async function renderUsers(el) {
   const roleTag = (u) => {
     const r = u.role || (u.admin ? 'admin' : 'member');
     if (r === 'admin') return '<span class="tag ok">Admin</span>';
-    if (r === 'viewer') return '<span class="tag info">Viewer</span>';
+    if (r === 'staff') return '<span class="tag info">Staff</span>';
+    if (r === 'viewer') return '<span class="tag">Viewer</span>';
     if (r === 'custom') return '<span class="tag warn">Custom</span>';
     return '<span class="tag">Member</span>';
   };
@@ -612,9 +613,10 @@ async function renderUsers(el) {
         <label>Username<input id="uName" placeholder="ali" required pattern="[a-z][a-z0-9_.-]{2,30}"></label>
         <label>Email (gets the invite automatically)<input id="uEmail" type="email" placeholder="ali@example.com"></label>
         <label>Role<select id="uRole">
-          <option value="member">Member — everything except managing users</option>
+          <option value="staff">Staff — full access except managing users</option>
           <option value="admin">Admin — full access + manage users</option>
           <option value="viewer">Viewer — read-only, cannot make changes</option>
+          <option value="member">Member — same as Staff (legacy name)</option>
           <option value="custom">Custom — choose specific permissions</option>
         </select></label>
       </div>

@@ -30,7 +30,7 @@ async function sendInviteEmail(to, username, link, invitedBy, role) {
   const mailer = getMailer();
   if (!mailer) return false;
   const host = (config.online && config.online.host) || 'VPS Panel';
-  const roleLabel = { admin: 'Admin (full access)', viewer: 'Viewer (read-only)', member: 'Member', custom: 'Custom access' }[role] || 'Member';
+  const roleLabel = { admin: 'Admin (full access)', staff: 'Staff (full access except managing users)', viewer: 'Viewer (read-only)', member: 'Member', custom: 'Custom access' }[role] || 'Member';
   await mailer.sendMail({
     from: config.smtp.from || config.smtp.user,
     to,
@@ -448,7 +448,7 @@ function makeInvite(user, { admin, role, permissions, email } = {}, by) {
   const token = crypto.randomBytes(32).toString('base64url');
   config.invites = config.invites.filter((i) => i.user !== user);
   const isAdmin = role === 'admin' || (admin && !role);
-  const finalRole = (['admin','viewer','member','custom'].includes(role) ? role : (isAdmin ? 'admin' : 'member'));
+  const finalRole = (['admin','staff','viewer','member','custom'].includes(role) ? role : (isAdmin ? 'admin' : 'member'));
   config.invites.push({ user, admin: isAdmin, role: finalRole, permissions: finalRole === 'custom' ? (permissions || {}) : null, email: email || null, by, hash: sha(token), expires: Date.now() + 48 * 3600e3 });
   saveConfig();
   return { link: `https://${config.online.host}/#/invite/${token}`, expires: Date.now() + 48 * 3600e3 };
@@ -461,13 +461,21 @@ app.get('/api/users', (req, res) => {
     invites: config.invites.filter((i) => i.expires > Date.now()).map((i) => ({ user: i.user, admin: i.admin, role: i.role || (i.admin ? 'admin' : 'member'), email: i.email || null, by: i.by, expires: i.expires })),
   });
 });
-app.post('/api/users/invite', requireAdmin, (req, res) => {
+app.post('/api/users/invite', requireAdmin, wrap(async (req, res) => {
   const user = str(req.body.user).trim().toLowerCase();
   if (!USER_RE.test(user)) return res.status(400).json({ error: 'Username: 3–31 lowercase letters, numbers or _ . - starting with a letter.' });
   if (config.users.some((u) => u.user === user)) return res.status(409).json({ error: 'That user already exists. Use "Reset login" to send them a new link.' });
-  res.json(makeInvite(user, !!req.body.admin, req.user));
-});
-app.post('/api/users/reset', requireAdmin, (req, res) => {
+  const email = str(req.body.email).trim();
+  const role = str(req.body.role) || 'member';
+  const permissions = req.body.permissions || null;
+  const r = makeInvite(user, { role, email: email || null, permissions }, req.user);
+  let emailSent = false;
+  if (email && EMAIL_RE.test(email)) {
+    emailSent = await sendInviteEmail(email, user, r.link, req.user, role).catch(() => false);
+  }
+  res.json({ ...r, emailSent });
+}));
+app.post('/api/users/reset', requireAdmin, wrap(async (req, res) => {
   const u = config.users.find((x) => x.user === str(req.body.user));
   if (!u) return res.status(404).json({ error: 'No such user' });
   if (u.user === req.user) return res.status(400).json({ error: 'Use "Change my password" for your own account.' });
@@ -475,8 +483,13 @@ app.post('/api/users/reset', requireAdmin, (req, res) => {
   u.password = auth.hashPassword(crypto.randomBytes(24).toString('hex'));
   u.totp = auth.newTotpSecret();
   sessions.destroyUser(u.user);
-  res.json(makeInvite(u.user, u.admin, req.user));
-});
+  const r = makeInvite(u.user, { role: u.role, email: u.email }, req.user);
+  let emailSent = false;
+  if (u.email && EMAIL_RE.test(u.email)) {
+    emailSent = await sendInviteEmail(u.email, u.user, r.link, req.user, u.role || 'member').catch(() => false);
+  }
+  res.json({ ...r, emailSent });
+}));
 app.post('/api/users/delete', requireAdmin, (req, res) => {
   const name = str(req.body.user);
   if (name === req.user) return res.status(400).json({ error: "You can't remove yourself." });
