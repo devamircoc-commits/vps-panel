@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hosting Panel</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/home"><span class="brand-mark" data-icon="server"></span>My Hosting Panel</a>
+  <div class="search hidden" id="searchBox">
+    <span data-icon="search"></span>
+    <input id="search" type="search" placeholder="Search tools (e.g. upload, wordpress, ssl)" aria-label="Search tools">
+  </div>
+  <div class="top-right">
+    <span class="pill" id="connPill"><span class="dot"></span><span id="connText">Not connected</span></span>
+    <button class="top-btn hidden" id="logoutBtn"><span data-icon="logout"></span>Log out</button>
+  </div>
+</header>
+
+<main id="app">
+  <!-- LOGIN -->
+  <section class="page" data-page="login">
+    <div class="login-card">
+      <div class="login-icon" data-icon="server"></div>
+      <h1>Log in to your server</h1>
+      <p class="muted">Use the root password from your hosting account (hPanel → VPS → Manage).</p>
+      <form id="loginForm" autocomplete="off">
+        <label>Server address<input id="cHost" required></label>
+        <label class="auth-password">Password<input id="cPass" type="password" autocomplete="current-password" placeholder="Type your root password"></label>
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <label>Username<input id="cUser" value="root" required></label>
+          <label>SSH port<input id="cPort" type="number" value="22" required></label>
+          <label>Log in with
+            <select id="cAuth"><option value="password">Password</option><option value="key">SSH key file</option></select>
+          </label>
+          <label class="auth-key hidden">Private key file<input id="cKey" placeholder="C:\Users\you\.ssh\id_ed25519"></label>
+          <label class="auth-key hidden">Key passphrase (if any)<input id="cPhrase" type="password"></label>
+          <p class="small muted" id="fpLine"></p>
+          <button type="button" class="link-btn hidden" id="forgetKey">Forget the saved server identity</button>
+        </details>
+        <button class="btn green huge" type="submit" id="loginBtn">Log in</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- SIGN IN (online panel) -->
+  <section class="page" data-page="signin">
+    <div class="login-card">
+      <div class="login-icon" data-icon="lock"></div>
+      <h1>Sign in</h1>
+      <p class="muted">to your hosting panel</p>
+      <form id="signinForm" autocomplete="on">
+        <label>Username<input id="sUser" autocomplete="username" required></label>
+        <label>Password<input id="sPass" type="password" autocomplete="current-password" required></label>
+        <label>6-digit code from your authenticator app<input id="sCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required placeholder="123 456"></label>
+        <button class="btn green huge" type="submit" id="signinBtn">Sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- INVITE (a partner sets up his own login) -->
+  <section class="page" data-page="invite">
+    <div class="login-card" style="max-width:520px">
+      <div class="login-icon" data-icon="key"></div>
+      <h1>Welcome!</h1>
+      <p class="muted" id="invIntro">Set up your login.</p>
+      <div id="invError" class="status-msg bad hidden" style="margin-top:16px;text-align:left"></div>
+      <form id="invForm" class="hidden" autocomplete="off">
+        <label>Your username<input id="invUser" disabled></label>
+        <label>Choose a password (at least 12 characters)<input id="invPass" type="password" minlength="12" required autocomplete="new-password"></label>
+        <label>Password again<input id="invPass2" type="password" minlength="12" required autocomplete="new-password"></label>
+        <div style="text-align:left">
+          <b>Two-step login</b>
+          <p class="small">Install <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> on your phone, then scan this code:</p>
+          <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+            <img id="invQr" alt="QR code for your authenticator app" width="180" height="180" style="border:1px solid var(--line);border-radius:8px">
+            <div style="flex:1;min-width:160px"><p class="small">Can't scan? Choose <b>Enter a setup key</b> in the app and type:</p><p class="mono" id="invSecret" style="font-weight:700;word-break:break-all"></p></div>
+          </div>
+        </div>
+        <label>The 6-digit code your app shows now<input id="invCode" inputmode="numeric" maxlength="7" placeholder="123 456" required autocomplete="one-time-code"></label>
+        <button class="btn green huge" type="submit" id="invBtn">Create my login</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- HOME -->
+  <section class="page" data-page="home">
+    <div id="keyBanner" class="notice hidden">
+      <span class="notice-icon" data-icon="key"></span>
+      <div><strong>Never type your password again.</strong><br>Click the button and the panel will log in by itself next time.</div>
+      <button class="btn green" id="setupKeyBtn">Turn on auto-login</button>
+    </div>
+    <div class="home">
+      <div id="groups"></div>
+      <aside class="side">
+        <div class="box">
+          <div class="box-head">General information</div>
+          <dl class="facts" id="facts"></dl>
+        </div>
+        <div class="box">
+          <div class="box-head">Statistics</div>
+          <div id="stats"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- INSTALL WORDPRESS -->
+  <section class="page" data-page="install">
+    <div class="crumb"><a href="#/home">Home</a> › Install WordPress</div>
+    <div class="box wide">
+      <div class="page-title"><span class="tile-icon c-blue" data-icon="wordpress"></span><div><h1>Install WordPress</h1><p class="muted">Create a new website in 3 easy steps.</p></div></div>
+
+      <form id="installForm" autocomplete="off">
+        <div class="stepbox">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <h3>Choose your website address</h3>
+            <div class="addr">
+              <span class="addr-pre">https://</span>
+              <input id="iSub" placeholder="app" required aria-label="Name in front of your domain">
+              <span class="addr-dot">.</span>
+              <select id="iBase" aria-label="Your domain"></select>
+            </div>
+            <p class="small muted">Use letters, numbers and dashes only. Example: <b>shop</b> makes <b>shop.<span class="base-name">trickybytes.com</span></b></p>
+          </div>
+        </div>
+
+        <div class="stepbox">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <h3>Point the address to your server</h3>
+            <div id="dnsAuto" class="status-msg ok hidden" style="margin-bottom:10px">✓ <span><b>Automatic.</b> GoDaddy is connected, so the panel adds this record for you. You don't need to do anything here.</span></div>
+            <div id="dnsManual">
+            <p>In your domain's <b>DNS settings</b> at GoDaddy (or connect GoDaddy in <a href="#/settings">Settings</a> to do this automatically), add a record:</p>
+            <table class="dns-table">
+              <tr><th>Type</th><th>Name</th><th>Points to</th></tr>
+              <tr><td>A</td><td id="dnsName">app</td><td><span id="dnsIp">—</span> <button type="button" class="link-btn" id="copyIp">Copy</button></td></tr>
+            </table>
+            </div>
+            <div class="dns-status" id="dnsStatus"></div>
+            <button type="button" class="btn" id="dnsCheckBtn"><span data-icon="check"></span>Check if it's ready</button>
+          </div>
+        </div>
+
+        <div class="stepbox">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <h3>Create the website</h3>
+            <p class="muted small">Everything is set up for you: database, WordPress, security certificate (the padlock 🔒) and upload limits.</p>
+            <details class="advanced">
+              <summary>Advanced settings (optional)</summary>
+              <div class="grid2">
+                <label>Website name<input id="iTitle" placeholder="Same as the address"></label>
+                <label>Admin username<input id="iUser"></label>
+                <label>Admin email<input id="iEmail" type="email"></label>
+                <label>Biggest upload allowed (MB)<input id="iUpload" type="number" min="2" max="10240"></label>
+                <label>Database root password <span class="muted">(only if asked)</span><input id="iDbPass" type="password" autocomplete="new-password"></label>
+                <label class="check"><input id="iSsl" type="checkbox" checked> Add the padlock 🔒 (free SSL)</label>
+              </div>
+            </details>
+            <button class="btn green huge" type="submit"><span data-icon="wordpress"></span>Create website</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- MY WEBSITES -->
+  <section class="page" data-page="sites">
+    <div class="crumb"><a href="#/home">Home</a> › My Websites</div>
+    <div class="page-title"><span class="tile-icon c-teal" data-icon="globe"></span><div><h1>My Websites</h1><p class="muted">All websites on your server.</p></div>
+      <div class="title-actions"><a class="btn green" href="#/install"><span data-icon="plus"></span>New website</a><button class="btn" id="refreshSites"><span data-icon="refresh"></span>Refresh</button></div>
+    </div>
+    <div id="sitesList" class="site-grid"></div>
+  </section>
+
+  <!-- SSL -->
+  <section class="page" data-page="ssl">
+    <div class="crumb"><a href="#/home">Home</a> › Padlock / SSL</div>
+    <div class="page-title"><span class="tile-icon c-green" data-icon="lock"></span><div><h1>Padlock (SSL)</h1><p class="muted">The padlock 🔒 makes your website secure (https). It's free and renews automatically.</p></div></div>
+    <div class="box wide"><table class="list-table" id="sslTable"></table></div>
+  </section>
+
+  <!-- FILES -->
+  <section class="page" data-page="files">
+    <div class="crumb"><a href="#/home">Home</a> › File Manager</div>
+    <div class="box wide fm" id="dropZone">
+      <div class="fm-tools">
+        <button class="tool" id="fBack"><span data-icon="back"></span>Back</button>
+        <label class="tool"><span data-icon="upload"></span>Upload files<input type="file" id="fFiles" multiple hidden></label>
+        <label class="tool"><span data-icon="folderUp"></span>Upload folder<input type="file" id="fFolder" webkitdirectory multiple hidden></label>
+        <button class="tool" id="fMkdir"><span data-icon="folderPlus"></span>New folder</button>
+        <button class="tool" id="fNewFile"><span data-icon="filePlus"></span>New file</button>
+        <button class="tool" id="fRefresh"><span data-icon="refresh"></span>Reload</button>
+        <button class="tool" id="fPerms" title="Use this if WordPress says it can't write files"><span data-icon="wrench"></span>Repair permissions</button>
+        <button class="tool danger hidden" id="fDelete"><span data-icon="trash"></span>Delete selected</button>
+      </div>
+      <div class="fm-path"><span data-icon="folder"></span><div id="crumbs"></div></div>
+      <div id="fmHint" class="fm-hint hidden">👉 Open a website folder first. Then you can upload files into it.</div>
+      <div id="uploadBar" class="upload-bar hidden"><div class="bar"><div id="uploadFill"></div></div><span id="uploadText"></span></div>
+      <div class="table-wrap">
+        <table class="files">
+          <thead><tr><th class="cb"><input type="checkbox" id="fAll" aria-label="Select all"></th><th>Name</th><th class="num">Size</th><th>Last changed</th><th class="r">Actions</th></tr></thead>
+          <tbody id="fBody"></tbody>
+        </table>
+      </div>
+      <div class="drop-hint"><span data-icon="upload"></span>Tip: drag files or folders from your computer and drop them here.</div>
+    </div>
+  </section>
+
+  <!-- SERVER STATUS -->
+  <section class="page" data-page="status">
+    <div class="crumb"><a href="#/home">Home</a> › Server Status</div>
+    <div class="page-title"><span class="tile-icon c-purple" data-icon="pulse"></span><div><h1>Server Status</h1><p class="muted">How your server is doing.</p></div>
+      <div class="title-actions"><button class="btn" id="refreshInfo"><span data-icon="refresh"></span>Refresh</button></div>
+    </div>
+    <div class="status-grid" id="statusGrid"></div>
+  </section>
+
+  <!-- GENERIC TOOL PAGE -->
+  <section class="page" data-page="tool">
+    <div class="crumb"><a href="#/home">Home</a> › <span id="toolCrumb"></span></div>
+    <div class="page-title"><span class="tile-icon" id="toolIcon"></span><div><h1 id="toolTitle"></h1><p class="muted" id="toolDesc"></p></div><div class="title-actions" id="toolActions"></div></div>
+    <div id="toolBody"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" data-page="settings">
+    <div class="crumb"><a href="#/home">Home</a> › Settings</div>
+    <div class="page-title"><span class="tile-icon c-gray" data-icon="sliders"></span><div><h1>Settings</h1><p class="muted">Default values used when creating new websites.</p></div></div>
+    <div class="box wide">
+      <form id="defaultsForm" class="grid2">
+        <label>Your main domain<input id="dBase" placeholder="trickybytes.com"></label>
+        <label>Admin username for new sites<input id="dUser"></label>
+        <label>Admin email for new sites<input id="dEmail" type="email"></label>
+        <label>Biggest upload allowed (MB)<input id="dUpload" type="number" min="2" max="10240"></label>
+        <div><button class="btn green" type="submit">Save settings</button></div>
+      </form>
+    </div>
+    <div class="box wide">
+      <div class="box-head">GoDaddy DNS (automatic subdomains)</div>
+      <div id="godaddyBox"></div>
+    </div>
+    <div class="box wide">
+      <div class="box-head">Auto-login</div>
+      <div class="pad" id="autoLoginBox"></div>
+    </div>
+  </section>
+</main>
+
+<!-- Progress dialog -->
+<dialog id="jobDlg">
+  <div class="job-head"><span class="job-icon" id="jobIcon"></span><h2 id="jobTitle">Working…</h2></div>
+  <div class="progress"><div id="jobFill"></div></div>
+  <ul class="job-steps" id="jobSteps"></ul>
+  <div id="jobResult"></div>
+  <details class="tech"><summary>Show technical details</summary><pre id="jobLog" class="log"></pre></details>
+  <div class="row end"><button class="btn" id="jobClose">Close</button></div>
+</dialog>
+
+<!-- Question dialog -->
+<dialog id="askDlg">
+  <form method="dialog" id="askForm">
+    <h2 id="askTitle"></h2>
+    <div id="askBody"></div>
+    <div class="row end">
+      <button class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn green" value="ok" id="askOk">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- File editor -->
+<dialog id="editDlg" class="editor-dlg">
+  <div class="job-head"><span class="job-icon" data-icon="edit"></span><h2 id="editTitle">Edit file</h2></div>
+  <textarea id="editText" spellcheck="false" wrap="off"></textarea>
+  <div class="row end"><span class="muted small" id="editInfo" style="margin-right:auto"></span><button class="btn" id="editCancel">Close</button><button class="btn green" id="editSave">Save changes</button></div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="tools.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
