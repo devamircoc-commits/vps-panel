@@ -11,6 +11,36 @@ const { GoDaddy, waitForRecord, TYPES: DNS_TYPES } = require('./lib/godaddy');
 const auth = require('./lib/auth');
 const http = require('http');
 const crypto = require('crypto');
+// ---- email (nodemailer, lazy-loaded)
+let _mailer = null;
+function getMailer() {
+  const s = config.smtp || {};
+  if (!s.host || !s.user || !s.pass) return null;
+  if (!_mailer) {
+    try {
+      const nodemailer = require('nodemailer');
+      _mailer = nodemailer.createTransport({ host: s.host, port: s.port || 587, secure: !!s.secure, auth: { user: s.user, pass: s.pass }, tls: { rejectUnauthorized: false } });
+    } catch { return null; }
+  }
+  return _mailer;
+}
+function resetMailer() { _mailer = null; }
+function esc2(s) { return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+async function sendInviteEmail(to, username, link, invitedBy, role) {
+  const mailer = getMailer();
+  if (!mailer) return false;
+  const host = (config.online && config.online.host) || 'VPS Panel';
+  const roleLabel = { admin: 'Admin (full access)', viewer: 'Viewer (read-only)', member: 'Member', custom: 'Custom access' }[role] || 'Member';
+  await mailer.sendMail({
+    from: config.smtp.from || config.smtp.user,
+    to,
+    subject: `You've been invited to ${host}`,
+    html: `<div style="font-family:sans-serif;max-width:500px;margin:auto;padding:24px"><h2 style="color:#111;margin-top:0">You're invited!</h2><p><b>${esc2(invitedBy)}</b> has added you to the hosting panel at <b>${esc2(host)}</b>.</p><p>Your role: <b>${esc2(roleLabel)}</b></p><p style="margin:28px 0"><a href="${link}" style="background:#22c55e;color:#fff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;font-size:15px">Set up your login →</a></p><p style="color:#666;font-size:13px">Or copy this link: <a href="${link}">${link}</a></p><p style="color:#666;font-size:13px">This invite works <b>once</b> and expires in 48 hours.</p></div>`,
+    text: `${invitedBy} has invited you to ${host}.\nRole: ${roleLabel}\n\nSet up your login:\n${link}\n\n(expires in 48 hours)`,
+  });
+  return true;
+}
+
 
 const PORT = Number(process.env.PANEL_PORT) || 4780;
 const BIND = '127.0.0.1';
@@ -351,7 +381,7 @@ app.post('/api/auth/invite/finish', express.json({ limit: '10kb' }), (req, res) 
   const step = auth.verifyTotp(inv.totp, req.body.code);
   if (step < 0) { limiter.fail(clientIp(req)); return res.status(400).json({ error: 'The 6-digit code is not right. Check the time on your phone and try the newest code.' }); }
   const existing = config.users.find((u) => u.user === inv.user);
-  const rec = { user: inv.user, password: auth.hashPassword(password), totp: inv.totp, lastStep: step, admin: !!inv.admin, created: (existing && existing.created) || new Date().toISOString(), invitedBy: inv.by };
+  const rec = { user: inv.user, password: auth.hashPassword(password), totp: inv.totp, lastStep: step, admin: !!inv.admin, role: inv.role || (inv.admin ? 'admin' : 'member'), permissions: inv.permissions || null, email: inv.email || null, created: (existing && existing.created) || new Date().toISOString(), invitedBy: inv.by };
   if (existing) Object.assign(existing, rec); else config.users.push(rec);
   config.invites = config.invites.filter((i) => i !== inv);
   saveConfig();
@@ -414,10 +444,12 @@ const requireAdmin = (req, res, next) => {
   next();
 };
 const USER_RE = /^[a-z][a-z0-9_.-]{2,30}$/;
-function makeInvite(user, admin, by) {
+function makeInvite(user, { admin, role, permissions, email } = {}, by) {
   const token = crypto.randomBytes(32).toString('base64url');
   config.invites = config.invites.filter((i) => i.user !== user);
-  config.invites.push({ user, admin: !!admin, by, hash: sha(token), expires: Date.now() + 48 * 3600e3 });
+  const isAdmin = role === 'admin' || (admin && !role);
+  const finalRole = (['admin','viewer','member','custom'].includes(role) ? role : (isAdmin ? 'admin' : 'member'));
+  config.invites.push({ user, admin: isAdmin, role: finalRole, permissions: finalRole === 'custom' ? (permissions || {}) : null, email: email || null, by, hash: sha(token), expires: Date.now() + 48 * 3600e3 });
   saveConfig();
   return { link: `https://${config.online.host}/#/invite/${token}`, expires: Date.now() + 48 * 3600e3 };
 }
@@ -425,8 +457,8 @@ app.get('/api/users', (req, res) => {
   if (!ONLINE) return res.json({ online: false, users: [], invites: [] });
   res.json({
     online: true, me: req.user,
-    users: config.users.map((u) => ({ user: u.user, admin: !!u.admin, created: u.created, lastLogin: u.lastLogin || null, invitedBy: u.invitedBy || null })),
-    invites: config.invites.filter((i) => i.expires > Date.now()).map((i) => ({ user: i.user, admin: i.admin, by: i.by, expires: i.expires })),
+    users: config.users.map((u) => ({ user: u.user, admin: !!u.admin, role: u.role || (u.admin ? 'admin' : 'member'), permissions: u.permissions || null, email: u.email || null, created: u.created, lastLogin: u.lastLogin || null, invitedBy: u.invitedBy || null })),
+    invites: config.invites.filter((i) => i.expires > Date.now()).map((i) => ({ user: i.user, admin: i.admin, role: i.role || (i.admin ? 'admin' : 'member'), email: i.email || null, by: i.by, expires: i.expires })),
   });
 });
 app.post('/api/users/invite', requireAdmin, (req, res) => {
@@ -470,6 +502,35 @@ app.post('/api/me/password', (req, res) => {
   saveConfig();
   res.json({ ok: true });
 });
+
+// Viewer users: read-only — block all state-changing requests
+app.use('/api', (req, res, next) => {
+  if (!ONLINE || req.method === 'GET' || req.path.startsWith('/auth/') || !req.user) return next();
+  const u = config.users.find((x) => x.user === req.user);
+  if (u && u.role === 'viewer') return res.status(403).json({ error: "Your account is view-only. Ask an admin to give you more permissions." });
+  next();
+});
+
+// ---- SMTP config (for email invites)
+app.get('/api/smtp', requireAdmin, (req, res) => {
+  const s = config.smtp || {};
+  res.json({ host: s.host || '', port: s.port || 587, secure: !!s.secure, user: s.user || '', from: s.from || '', hasPass: !!(s.pass), configured: !!(s.host && s.user && s.pass) });
+});
+app.post('/api/smtp', requireAdmin, wrap(async (req, res) => {
+  const b = req.body || {};
+  config.smtp = { host: str(b.host).trim(), port: Number(b.port) || 587, secure: !!b.secure, user: str(b.user).trim(), pass: str(b.pass) || (config.smtp && config.smtp.pass) || '', from: str(b.from).trim() };
+  saveConfig(); resetMailer();
+  res.json({ ok: true });
+}));
+app.post('/api/smtp/test', requireAdmin, wrap(async (req, res) => {
+  const mailer = getMailer();
+  if (!mailer) return res.status(400).json({ error: 'SMTP not configured. Fill in host, username and password first.' });
+  const to = str((req.body || {}).to || '').trim() || (config.smtp && config.smtp.user) || '';
+  if (!to) return res.status(400).json({ error: 'Enter a recipient address.' });
+  await mailer.sendMail({ from: config.smtp.from || config.smtp.user, to, subject: 'VPS Panel — email test', text: 'If you got this, your email settings are working correctly.' });
+  res.json({ ok: true });
+}));
+
 app.get('/api/activity', (req, res) => res.json({ items: readActivity(300) }));
 
 // ---- connection

@@ -15,7 +15,7 @@ const TOOLS = {
   sftp:      { title: 'FTP Accounts', icon: 'key', color: 'c-orange', desc: 'Give a developer (or yourself) a login that can only reach one website\'s files, using FileZilla.', render: renderSftp },
   pma:       { title: 'phpMyAdmin', icon: 'database', color: 'c-orange', desc: 'Browse and edit your database tables. Private: only reachable through this panel.', render: renderPma },
   online:    { title: 'Use Panel Online', icon: 'globe', color: 'c-teal', desc: 'Open this panel from any computer or phone at your own address, protected by a password and a 6-digit code.', render: renderOnline },
-  users:     { title: 'Users & Partners', icon: 'key', color: 'c-indigo', desc: 'Give your partner his own login. Everyone has their own password and 2-step code.', render: renderUsers },
+  users:     { title: 'Users & Team', icon: 'key', color: 'c-indigo', desc: 'Invite staff with admin, viewer or custom permissions. Invites are sent by email.', render: renderUsers },
   activity:  { title: 'Activity Log', icon: 'logs', color: 'c-gray', desc: 'Who did what, and when.', render: renderActivity },
   dns:       { title: 'DNS Zone Editor', icon: 'globe', color: 'c-green', desc: 'The records at GoDaddy that connect your addresses to servers.', render: renderDns },
   services:  { title: 'Restart Services', icon: 'power', color: 'c-red', desc: 'If a website is stuck, restarting the service usually fixes it.', render: renderServices },
@@ -586,10 +586,10 @@ async function renderOnline(el) {
 
 // ------------------------------------------------------------------ users & partners
 const ago = (iso) => { if (!iso) return 'never'; const s = (Date.now() - new Date(iso)) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
-function inviteBox(r, who) {
+function inviteBox(r, who, extra = '') {
   return `<p>Send this link to <b>${esc(who)}</b> (WhatsApp, email…). They open it, choose their own password and scan their own 2-step code.</p>
     <div class="cred">${credRow('Invite link', r.link)}</div>
-    <p class="small muted">Works once, until ${esc(new Date(r.expires).toLocaleString())}. Anyone with the link can claim this login, so send it only to them.</p>`;
+    <p class="small muted">Works once, until ${esc(new Date(r.expires).toLocaleString())}. Anyone with the link can claim this login, so send it only to them.</p>${extra}`;
 }
 async function renderUsers(el) {
   const d = await api('/users');
@@ -598,41 +598,115 @@ async function renderUsers(el) {
       ${S.onlineHost ? `<a class="btn green" href="https://${esc(S.onlineHost)}/#/t/users" target="_blank" rel="noopener">${icon('open')}Open users in the online panel</a>` : `<a class="btn green" href="#/t/online">${icon('globe')}Put the panel online first</a>`}`);
     return;
   }
-  const meAdmin = d.users.some((u) => u.user === d.me && u.admin);
+  const meAdmin = d.users.some((u) => u.user === d.me && (u.admin || u.role === 'admin'));
+  const roleTag = (u) => {
+    const r = u.role || (u.admin ? 'admin' : 'member');
+    if (r === 'admin') return '<span class="tag ok">Admin</span>';
+    if (r === 'viewer') return '<span class="tag info">Viewer</span>';
+    if (r === 'custom') return '<span class="tag warn">Custom</span>';
+    return '<span class="tag">Member</span>';
+  };
+  const smtpNote = meAdmin ? await api('/smtp').then(s => s.configured ? '' : '<p class="small muted" style="margin:8px 0 0">\u{1F4A1} Configure <b>Email settings</b> below to send invites automatically instead of copying links.</p>').catch(() => '') : '';
   el.innerHTML = (meAdmin ? box(`<form class="inline-form" id="uForm" autocomplete="off">
-      <label>Username for your partner<input id="uName" placeholder="ali" required pattern="[a-z][a-z0-9_.-]{2,30}"></label>
-      <label style="min-width:240px">Access<select id="uRole"><option value="1">Admin — everything, and can manage users</option><option value="0">Member — everything except managing users</option></select></label>
-      <button class="btn green" type="submit">${icon('plus')}Create invite link</button>
-    </form>`, 'Invite a partner') : '') +
-    box(`<table class="list-table"><tr><th>User</th><th>Access</th><th>Last sign-in</th><th></th></tr>${d.users.map((u) => `<tr>
-      <td><b>${esc(u.user)}</b>${u.user === d.me ? ' <span class="tag info">you</span>' : ''}${u.invitedBy ? `<div class="small muted">invited by ${esc(u.invitedBy)}</div>` : ''}</td>
-      <td>${u.admin ? '<span class="tag ok">Admin</span>' : '<span class="tag">Member</span>'}</td>
-      <td class="small">${esc(ago(u.lastLogin))}</td>
-      <td>${meAdmin && u.user !== d.me ? `<div class="acts"><button class="btn sm" data-ureset="${esc(u.user)}">${icon('key')}Reset login</button><button class="btn sm red" data-udel="${esc(u.user)}">${icon('trash')}Remove</button></div>` : ''}</td></tr>`).join('')}
-      ${d.invites.map((i) => `<tr><td><b>${esc(i.user)}</b><div class="small muted">invited by ${esc(i.by)}</div></td><td><span class="tag warn">Invite sent</span></td><td class="small">link valid until ${esc(new Date(i.expires).toLocaleString())}</td><td>${meAdmin ? `<div class="acts"><button class="btn sm red" data-udel="${esc(i.user)}">Cancel invite</button></div>` : ''}</td></tr>`).join('')}
-    </table>`, 'People who can use this panel') +
+      <div class="grid2" style="margin-bottom:12px">
+        <label>Username<input id="uName" placeholder="ali" required pattern="[a-z][a-z0-9_.-]{2,30}"></label>
+        <label>Email (gets the invite automatically)<input id="uEmail" type="email" placeholder="ali@example.com"></label>
+        <label>Role<select id="uRole">
+          <option value="member">Member — everything except managing users</option>
+          <option value="admin">Admin — full access + manage users</option>
+          <option value="viewer">Viewer — read-only, cannot make changes</option>
+          <option value="custom">Custom — choose specific permissions</option>
+        </select></label>
+      </div>
+      <div id="uPerms" class="hidden" style="margin-bottom:12px;padding:12px;background:var(--bg2);border-radius:8px">
+        <b style="display:block;margin-bottom:8px">Custom permissions</b>
+        <div class="grid2">
+          <label class="check"><input type="checkbox" name="perm" value="sites" checked> Websites (create, delete)</label>
+          <label class="check"><input type="checkbox" name="perm" value="files" checked> File manager</label>
+          <label class="check"><input type="checkbox" name="perm" value="databases" checked> Databases</label>
+          <label class="check"><input type="checkbox" name="perm" value="ssl" checked> SSL / Padlock</label>
+          <label class="check"><input type="checkbox" name="perm" value="security"> Security (block IPs)</label>
+          <label class="check"><input type="checkbox" name="perm" value="php"> PHP settings</label>
+          <label class="check"><input type="checkbox" name="perm" value="cron"> Scheduled tasks</label>
+          <label class="check"><input type="checkbox" name="perm" value="backups"> Backups</label>
+        </div>
+      </div>
+      <button class="btn green" type="submit">${icon('plus')}Send invite</button>
+    </form>${smtpNote}`, 'Invite a user') : '') +
+    box(`<table class="list-table"><tr><th>User</th><th>Role</th><th>Last sign-in</th><th></th></tr>
+      ${d.users.map((u) => `<tr>
+        <td><b>${esc(u.user)}</b>${u.user === d.me ? ' <span class="tag info">you</span>' : ''}${u.email ? `<div class="small muted">${esc(u.email)}</div>` : ''}${u.invitedBy ? `<div class="small muted">invited by ${esc(u.invitedBy)}</div>` : ''}</td>
+        <td>${roleTag(u)}</td>
+        <td class="small">${esc(ago(u.lastLogin))}</td>
+        <td>${meAdmin && u.user !== d.me ? `<div class="acts"><button class="btn sm" data-ureset="${esc(u.user)}">${icon('key')}Reset login</button><button class="btn sm red" data-udel="${esc(u.user)}">${icon('trash')}Remove</button></div>` : ''}</td>
+      </tr>`).join('')}
+      ${d.invites.map((i) => `<tr>
+        <td><b>${esc(i.user)}</b>${i.email ? `<div class="small muted">${esc(i.email)}</div>` : ''}<div class="small muted">invited by ${esc(i.by)}</div></td>
+        <td>${roleTag(i)} <span class="tag warn">Pending</span></td>
+        <td class="small">expires ${esc(new Date(i.expires).toLocaleString())}</td>
+        <td>${meAdmin ? `<div class="acts"><button class="btn sm" data-uresend="${esc(i.user)}">${icon('refresh')}Resend</button><button class="btn sm red" data-udel="${esc(i.user)}">Cancel</button></div>` : ''}</td>
+      </tr>`).join('')}
+    </table>`, 'Team') +
     box(`<form id="pwForm" class="grid2" autocomplete="off">
       <label>Current password<input id="pwCur" type="password" required autocomplete="current-password"></label>
       <label>New password (12+ characters)<input id="pwNew" type="password" minlength="12" required autocomplete="new-password"></label>
       <label>6-digit code from your app<input id="pwCode" inputmode="numeric" maxlength="7" required autocomplete="one-time-code"></label>
       <div><button class="btn" type="submit">Change my password</button></div>
-    </form>`, 'My password');
+    </form>`, 'My password') +
+    (meAdmin ? box(`<form class="grid2" id="smtpForm" autocomplete="off">
+      <label>SMTP host<input id="smtpHost" placeholder="smtp.gmail.com" autocomplete="off"></label>
+      <label>Port<input id="smtpPort" type="number" placeholder="587" value="587"></label>
+      <label>Username / email<input id="smtpUser" type="email" placeholder="you@gmail.com" autocomplete="off"></label>
+      <label>Password (or app password)<input id="smtpPass" type="password" placeholder="••••••••" autocomplete="new-password"></label>
+      <label>From address (optional)<input id="smtpFrom" placeholder="VPS Panel &lt;you@gmail.com&gt;"></label>
+      <label class="check" style="align-self:end"><input id="smtpSsl" type="checkbox"> Use SSL (port 465)</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn green" type="submit">Save email settings</button>
+        <button class="btn" type="button" id="smtpTest">Send test email to myself</button>
+      </div>
+    </form>`, 'Email settings (for automatic invites)') : '');
+
+  // Show/hide custom permissions panel
+  const roleEl = $('#uRole');
+  const permsEl = $('#uPerms');
+  if (roleEl) roleEl.addEventListener('change', () => permsEl.classList.toggle('hidden', roleEl.value !== 'custom'));
 
   const f = $('#uForm');
   if (f) f.addEventListener('submit', (e) => {
     e.preventDefault();
     busy(e.submitter, async () => {
       const who = $('#uName').value.trim().toLowerCase();
-      const r = await api('/users/invite', { user: who, admin: $('#uRole').value === '1' });
-      await ask('Invite link ready', inviteBox(r, who), 'Done');
-      renderUsers(el);
+      const role = $('#uRole').value;
+      const email = $('#uEmail').value.trim();
+      const permissions = {};
+      if (role === 'custom') $$('[name=perm]:checked', f).forEach((cb) => { permissions[cb.value] = true; });
+      const r = await api('/users/invite', { user: who, role, email, permissions });
+      if (r.emailSent) { toast(`Invite emailed to ${email}`); renderUsers(el); }
+      else {
+        const warn = (r.emailSent === false && email) ? `<p class="small" style="color:var(--warn);margin-top:12px">⚠️ Could not send email — check your Email settings below, or share this link manually.</p>` : '';
+        await ask('Invite link ready', inviteBox(r, who, warn), 'Done');
+        renderUsers(el);
+      }
     });
   });
+
   $$('[data-ureset]', el).forEach((b) => b.addEventListener('click', async () => {
     const who = b.dataset.ureset;
     const v = await ask(`Reset ${who}'s login?`, `<p>Use this if ${esc(who)} forgot the password or lost the phone. Their old password and code <b>stop working right away</b>, and you get a new invite link to send them.</p>`, 'Reset login');
     if (!v) return;
-    busy(b, async () => { const r = await api('/users/reset', { user: who }); await ask('New invite link', inviteBox(r, who), 'Done'); renderUsers(el); });
+    busy(b, async () => {
+      const r = await api('/users/reset', { user: who });
+      if (r.emailSent) { toast(`New invite emailed to ${who}`); renderUsers(el); }
+      else { await ask('New invite link', inviteBox(r, who), 'Done'); renderUsers(el); }
+    });
+  }));
+  $$('[data-uresend]', el).forEach((b) => b.addEventListener('click', async () => {
+    const who = b.dataset.uresend;
+    busy(b, async () => {
+      const r = await api('/users/reset', { user: who });
+      if (r.emailSent) { toast(`Invite re-sent to ${who}`); renderUsers(el); }
+      else { await ask('Invite link (resent)', inviteBox(r, who), 'Done'); renderUsers(el); }
+    });
   }));
   $$('[data-udel]', el).forEach((b) => b.addEventListener('click', async () => {
     const who = b.dataset.udel;
@@ -648,6 +722,30 @@ async function renderUsers(el) {
       toast('Password changed');
     });
   });
+
+  const smtpF = $('#smtpForm');
+  if (smtpF) {
+    api('/smtp').then(s => {
+      if (!$('#smtpHost')) return;
+      $('#smtpHost').value = s.host || ''; $('#smtpPort').value = s.port || 587;
+      $('#smtpUser').value = s.user || ''; $('#smtpFrom').value = s.from || '';
+      $('#smtpSsl').checked = !!s.secure;
+      if (s.hasPass) $('#smtpPass').placeholder = '•••••••• (saved)';
+    }).catch(() => {});
+    smtpF.addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy(e.submitter, async () => {
+        await api('/smtp', { host: $('#smtpHost').value.trim(), port: Number($('#smtpPort').value) || 587, secure: $('#smtpSsl').checked, user: $('#smtpUser').value.trim(), pass: $('#smtpPass').value, from: $('#smtpFrom').value.trim() });
+        toast('Email settings saved'); $('#smtpPass').value = ''; renderUsers(el);
+      });
+    });
+    $('#smtpTest').addEventListener('click', async () => {
+      busy($('#smtpTest'), async () => {
+        await api('/smtp/test', { to: $('#smtpUser').value.trim() });
+        toast('Test email sent — check your inbox!');
+      });
+    });
+  }
 }
 
 async function renderActivity(el) {
